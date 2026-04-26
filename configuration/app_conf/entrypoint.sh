@@ -13,6 +13,17 @@ if [ "$(id -u)" -eq 0 ]; then
   chown -R www-data:www-data $APP_DIR/storage $APP_DIR/bootstrap/cache
   chmod -R 775 $APP_DIR/storage $APP_DIR/bootstrap/cache
   chmod -R 777 $APP_DIR/storage/framework/sessions
+
+  # Passport rejects overly permissive key files; enforce secure modes on each boot.
+  if [ -f "$APP_DIR/storage/oauth-private.key" ]; then
+    chmod 600 "$APP_DIR/storage/oauth-private.key"
+    chown www-data:www-data "$APP_DIR/storage/oauth-private.key"
+  fi
+
+  if [ -f "$APP_DIR/storage/oauth-public.key" ]; then
+    chmod 600 "$APP_DIR/storage/oauth-public.key"
+    chown www-data:www-data "$APP_DIR/storage/oauth-public.key"
+  fi
 fi
 
 mkdir -p $APP_DIR/storage/app/public
@@ -38,6 +49,38 @@ until php -r "require '$APP_DIR/vendor/autoload.php'; exit(0);" > /dev/null 2>&1
 done
 
 cd $APP_DIR
+
+# Ensure Passport keys exist before caching/routes and API auth usage.
+if [ ! -f "$APP_DIR/storage/oauth-private.key" ] || [ ! -f "$APP_DIR/storage/oauth-public.key" ]; then
+  echo "Generating missing Passport keys..."
+  php artisan passport:keys --force || true
+fi
+
+# Re-apply strict key permissions after potential key generation.
+if [ -f "$APP_DIR/storage/oauth-private.key" ]; then
+  chmod 600 "$APP_DIR/storage/oauth-private.key"
+  if [ "$(id -u)" -eq 0 ]; then
+    chown www-data:www-data "$APP_DIR/storage/oauth-private.key"
+  fi
+fi
+
+if [ -f "$APP_DIR/storage/oauth-public.key" ]; then
+  chmod 600 "$APP_DIR/storage/oauth-public.key"
+  if [ "$(id -u)" -eq 0 ]; then
+    chown www-data:www-data "$APP_DIR/storage/oauth-public.key"
+  fi
+fi
+
+# Ensure at least one personal access client exists for the users provider.
+if ! php -r "require '$APP_DIR/vendor/autoload.php'; \
+    \$app=require '$APP_DIR/bootstrap/app.php'; \
+    \$kernel=\$app->make(Illuminate\\Contracts\\Console\\Kernel::class); \
+    \$kernel->bootstrap(); \
+    try { app(Laravel\\Passport\\ClientRepository::class)->personalAccessClient('users'); echo '1'; } \
+    catch (Throwable \$e) { echo '0'; }" | grep -q 1; then
+  echo "Creating Passport personal access client..."
+  php artisan passport:client --personal --name="React Frontend Personal Access Client" --provider=users --no-interaction || true
+fi
 
 # now regenerate the caches we actually want for production
 echo "Caching config and routes..."

@@ -8,12 +8,15 @@ services:
     restart: unless-stopped
     tty: true
     environment:
+      - APP_URL=${APP_URL:-http://localhost:8080}
+      - BACKEND_URL=${BACKEND_URL:-http://localhost:8080}
       - DB_CONNECTION=${POSTGRES_DB_CONNECTION}
       - DB_HOST=${POSTGRES_DB_HOST}
       - DB_PORT=${POSTGRES_DB_PORT}
       - DB_DATABASE=${POSTGRES_DB_DATABASE}
       - DB_USERNAME=${POSTGRES_DB_USERNAME}
       - DB_PASSWORD=${POSTGRES_DB_PASSWORD}
+      - FRONTEND_URL=${FRONTEND_URL:-http://localhost:5173}
       - REDIS_HOST=${REDIS_HOST}
       - REDIS_PORT=${REDIS_PORT}
     volumes:
@@ -36,7 +39,7 @@ services:
     ports:
       - "${VITE_PORT}:${VITE_PORT}"
     environment:
-      - VITE_API_URL=${VITE_API_URL:-http://localhost}
+      - VITE_API_URL=${VITE_API_URL:-http://localhost:8080}
       - VITE_PORT=${VITE_PORT}
     command: sh -c "npm install && npm run dev"
     volumes:

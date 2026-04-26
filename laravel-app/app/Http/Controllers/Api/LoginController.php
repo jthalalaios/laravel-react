@@ -26,12 +26,23 @@ class LoginController extends Controller
             ]);
         }
 
+        if (! $user->hasVerifiedEmail()) {
+            return response()->json([
+                'message' => 'Verify your email address before logging in.',
+            ], 403);
+        }
+
+        $token = $user->createToken('react-frontend');
+
         return response()->json([
             'message' => 'Login successful.',
+            'access_token' => $token->accessToken,
+            'token_type' => 'Bearer',
             'user' => [
                 'id' => $user->id,
                 'name' => $user->name,
                 'email' => $user->email,
+                'email_verified_at' => $user->email_verified_at,
             ],
         ]);
     }

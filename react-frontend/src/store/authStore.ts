@@ -4,6 +4,7 @@ type User = {
   id: number;
   name: string;
   email: string;
+  email_verified_at?: string | null;
 };
 
 type AuthState = {
@@ -104,9 +105,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const actions = useMemo<AuthActions>(
     () => ({
-      setLoading: (isLoading) => dispatch({ type: 'SET_LOADING', payload: isLoading }),
-      setError: (error) => dispatch({ type: 'SET_ERROR', payload: error }),
-      setSession: (token, user) => dispatch({ type: 'LOGIN_SUCCESS', payload: { token, user } }),
+      setLoading: (isLoading: boolean) => dispatch({ type: 'SET_LOADING', payload: isLoading }),
+      setError: (error: string | null) => dispatch({ type: 'SET_ERROR', payload: error }),
+      setSession: (token: string | null, user: User | null) =>
+        dispatch({ type: 'LOGIN_SUCCESS', payload: { token, user } }),
       clearSession: () => dispatch({ type: 'LOGOUT' }),
     }),
     []
