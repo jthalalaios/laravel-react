@@ -1,17 +1,16 @@
 <?php
 
-use App\Http\Controllers\Api\DashboardController;
-use App\Http\Controllers\Api\LoginController;
-use App\Http\Controllers\Api\LogoutController;
-use App\Http\Controllers\Api\RegisterController;
-use App\Http\Controllers\Api\ResendVerificationEmailController;
+use App\Http\Controllers\Api\ProductController;
+use App\Http\Controllers\Api\AuthController;
 use Illuminate\Support\Facades\Route;
 
-Route::post('/register', RegisterController::class)->name('api.register');
-Route::post('/login', LoginController::class)->name('api.login');
-Route::post('/email/verification-notification', ResendVerificationEmailController::class)->name('api.verification.send');
+Route::post('/register', [AuthController::class, 'register'])->name('api.register');
+Route::post('/login', [AuthController::class, 'login'])->name('api.login');
+Route::post('/email/verification-notification', [AuthController::class, 'resendEmail'])->name('api.verification.send');
 
 Route::middleware(['auth:api', 'verified'])->group(function (): void {
-	Route::get('/dashboard', DashboardController::class)->name('api.dashboard');
-	Route::post('/logout', LogoutController::class)->name('api.logout');
+	Route::post('/logout', [AuthController::class, 'logout'])->name('api.logout');
+
+	Route::get('/products', [ProductController::class, 'index'])->name('api.products.index');
+	Route::post('/products', [ProductController::class, 'store'])->name('api.products.store');
 });

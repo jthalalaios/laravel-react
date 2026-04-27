@@ -3,6 +3,8 @@ import { ChangeEvent, FormEvent, useEffect, useState } from 'react';
 import Swal from 'sweetalert2';
 
 import { useAuthStore } from './store/authStore';
+import type { TranslationKey } from './i18n/translations';
+import { useLocaleStore } from './store/localeStore';
 
 type User = {
   id: number;
@@ -12,26 +14,32 @@ type User = {
 };
 
 type ApiResponse = {
-  access_token?: string;
-  token_type?: string;
+  data?: {
+    access_token?: string;
+    token_type?: string;
+    user?: User;
+  };
   message?: string;
   errors?: Record<string, string[]>;
-  user?: User;
-  stats?: {
-    status: string;
-    active_token: boolean;
-  };
 };
 
 type NoticeTone = 'success' | 'danger' | 'info';
+type Notice =
+  | { tone: NoticeTone; key: TranslationKey; params?: Record<string, string | number> }
+  | { tone: NoticeTone; text: string };
 
-type DashboardState = {
-  message: string;
-  user: User;
-  stats: {
-    status: string;
-    active_token: boolean;
-  };
+type Product = {
+  id: number;
+  name: string;
+  price: string | null;
+  quantity: number;
+  category: string | null;
+  manufacturer: string | null;
+  barcode: string | null;
+  weight: string | null;
+  in_stock: boolean;
+  availability: string | null;
+  created_at: string;
 };
 
 type ApiErrorShape = {
@@ -41,7 +49,7 @@ type ApiErrorShape = {
   };
 };
 
-type AppRoute = '/register' | '/login' | '/dashboard';
+type AppRoute = '/register' | '/login' | '/products';
 
 const apiBase = (import.meta.env.VITE_API_URL || 'http://localhost:8080')
   .replace(/\/api\/?$/, '')
@@ -57,6 +65,7 @@ function getApiError(caughtError: unknown): ApiErrorShape {
 
 export default function App() {
   const { state, getters, actions } = useAuthStore();
+  const { state: localeState, t, actions: localeActions } = useLocaleStore();
   const [route, setRoute] = useState<AppRoute>('/register');
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
@@ -65,17 +74,30 @@ export default function App() {
   const [registerPassword, setRegisterPassword] = useState('');
   const [registerPasswordConfirmation, setRegisterPasswordConfirmation] = useState('');
   const [resendEmail, setResendEmail] = useState('');
-  const [notice, setNotice] = useState<{ tone: NoticeTone; text: string } | null>(null);
-  const [dashboard, setDashboard] = useState<DashboardState | null>(null);
-  const [isDashboardLoading, setIsDashboardLoading] = useState(false);
+  const [notice, setNotice] = useState<Notice | null>(null);
 
-  function resolveRoute(pathname: string): AppRoute {
-    if (pathname === '/login') {
-      return '/login';
+  // Products state
+  const [products, setProducts] = useState<Product[]>([]);
+  const [isProductsLoading, setIsProductsLoading] = useState(false);
+  const [productName, setProductName] = useState('');
+  const [productPrice, setProductPrice] = useState('');
+  const [productQuantity, setProductQuantity] = useState('');
+  const [productCategory, setProductCategory] = useState('');
+  const [productManufacturer, setProductManufacturer] = useState('');
+  const [productBarcode, setProductBarcode] = useState('');
+  const [productWeight, setProductWeight] = useState('');
+  const [productInStock, setProductInStock] = useState(true);
+  const [productAvailability, setProductAvailability] = useState('');
+  const [productFormError, setProductFormError] = useState<string | null>(null);
+  const [isProductSubmitting, setIsProductSubmitting] = useState(false);
+
+  function resolveRoute(pathname: string, isAuth: boolean): AppRoute {
+    if (isAuth) {
+      return '/products';
     }
 
-    if (pathname === '/dashboard') {
-      return '/dashboard';
+    if (pathname === '/login') {
+      return '/login';
     }
 
     return '/register';
@@ -94,10 +116,13 @@ export default function App() {
   }
 
   useEffect(() => {
-    setRoute(resolveRoute(window.location.pathname));
+    axios.defaults.headers.common['Accept-Language'] = localeState.locale;
+  }, [localeState.locale]);
 
+  useEffect(() => {
+    setRoute(resolveRoute(window.location.pathname, getters.isAuthenticated));
     function onPopstate() {
-      setRoute(resolveRoute(window.location.pathname));
+      setRoute(resolveRoute(window.location.pathname, getters.isAuthenticated));
     }
 
     window.addEventListener('popstate', onPopstate);
@@ -113,10 +138,7 @@ export default function App() {
     navigateTo('/login', true);
     setLoginEmail(verifiedEmail);
     setResendEmail(verifiedEmail);
-    setNotice({
-      tone: 'success',
-      text: 'Your email was verified. You can log in with Passport now.',
-    });
+    setNotice({ tone: 'success', key: 'alerts.emailVerified' });
 
     searchParams.delete('verified');
     searchParams.delete('email');
@@ -129,13 +151,10 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!state.token) {
-      setDashboard(null);
-      return;
+    if (route === '/products' && getters.isAuthenticated) {
+      void loadProducts();
     }
-
-    void loadDashboard(state.token);
-  }, [state.token]);
+  }, [route, state.token]);
 
   function onEmailChange(event: ChangeEvent<HTMLInputElement>) {
     setLoginEmail(event.target.value);
@@ -143,45 +162,6 @@ export default function App() {
 
   function onPasswordChange(event: ChangeEvent<HTMLInputElement>) {
     setLoginPassword(event.target.value);
-  }
-
-  async function loadDashboard(token: string) {
-    setIsDashboardLoading(true);
-
-    try {
-      const response = await axios.get<ApiResponse>(`${apiBase}/api/dashboard`, {
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
-      });
-
-      const data = response.data;
-
-      if (data.user) {
-        actions.setSession(token, data.user);
-        setDashboard({
-          message: data.message ?? 'Dashboard loaded successfully.',
-          user: data.user,
-          stats: data.stats ?? { status: 'Verified', active_token: true },
-        });
-      }
-    } catch (caughtError: unknown) {
-      const axiosError = getApiError(caughtError);
-      const firstError =
-        axiosError?.response?.data?.errors?.email?.[0] ??
-        axiosError?.response?.data?.message ??
-        'Cannot load the dashboard. Check VITE_API_URL, auth headers, and CORS.';
-
-      setDashboard(null);
-      actions.setError(firstError);
-
-      if (axiosError?.response?.status === 401) {
-        actions.clearSession();
-        navigateTo('/login', true);
-      }
-    } finally {
-      setIsDashboardLoading(false);
-    }
   }
 
   async function submitLogin(event: FormEvent<HTMLFormElement>) {
@@ -198,35 +178,36 @@ export default function App() {
 
       const data = response.data;
 
-      actions.setSession(data.access_token ?? null, data.user ?? null);
+      actions.setSession(data.data?.access_token ?? null, data.data?.user ?? null);
       setResendEmail(loginEmail);
-      navigateTo('/dashboard');
-      setNotice({
-        tone: 'success',
-        text: `${data.message ?? 'Login successful.'}${data.user?.name ? ` Welcome, ${data.user.name}.` : ''}`,
-      });
+      navigateTo('/products');
+      setNotice(
+        data.data?.user?.name
+          ? { tone: 'success', key: 'swal.signedInAs', params: { name: data.data.user.name } }
+          : { tone: 'success', key: 'swal.signedInSuccess' }
+      );
 
       await Swal.fire({
-        title: 'Welcome back',
-        text: data.user?.name ? `Signed in as ${data.user.name}.` : 'Signed in successfully.',
+        title: t('swal.welcomeBack'),
+        text: data.data?.user?.name ? t('swal.signedInAs', { name: data.data.user.name }) : t('swal.signedInSuccess'),
         icon: 'success',
-        confirmButtonText: 'Continue',
+        confirmButtonText: t('swal.continue'),
       });
     } catch (caughtError: unknown) {
       const axiosError = getApiError(caughtError);
       const firstError =
         axiosError?.response?.data?.errors?.email?.[0] ??
         axiosError?.response?.data?.message ??
-        'Cannot reach API. Check VITE_API_URL and CORS.';
+        t('alerts.apiError');
 
       actions.setError(firstError);
       setNotice({ tone: 'danger', text: firstError });
 
       await Swal.fire({
-        title: 'Login failed',
+        title: t('swal.loginFailed'),
         text: firstError,
         icon: 'error',
-        confirmButtonText: 'Try again',
+        confirmButtonText: t('swal.tryAgain'),
       });
     } finally {
       actions.setLoading(false);
@@ -259,10 +240,10 @@ export default function App() {
       setNotice({ tone: 'success', text: successMessage });
 
       await Swal.fire({
-        title: 'Verify your email',
+        title: t('swal.verifyEmail'),
         text: successMessage,
         icon: 'success',
-        confirmButtonText: 'OK',
+        confirmButtonText: t('swal.ok'),
       });
     } catch (caughtError: unknown) {
       const axiosError = getApiError(caughtError);
@@ -270,16 +251,16 @@ export default function App() {
         axiosError?.response?.data?.errors?.email?.[0] ??
         axiosError?.response?.data?.errors?.password?.[0] ??
         axiosError?.response?.data?.message ??
-        'Registration failed. Review the form and try again.';
+        t('alerts.registrationFailed');
 
       actions.setError(firstError);
       setNotice({ tone: 'danger', text: firstError });
 
       await Swal.fire({
-        title: 'Registration failed',
+        title: t('swal.registrationFailed'),
         text: firstError,
         icon: 'error',
-        confirmButtonText: 'Try again',
+        confirmButtonText: t('swal.tryAgain'),
       });
     } finally {
       actions.setLoading(false);
@@ -288,7 +269,7 @@ export default function App() {
 
   async function resendVerificationEmail() {
     if (!resendEmail) {
-      setNotice({ tone: 'info', text: 'Enter the email address you registered with first.' });
+      setNotice({ tone: 'info', key: 'alerts.enterEmail' });
       return;
     }
 
@@ -305,22 +286,80 @@ export default function App() {
       setNotice({ tone: 'info', text: message });
 
       await Swal.fire({
-        title: 'Verification email sent',
+        title: t('swal.verificationSent'),
         text: message,
         icon: 'success',
-        confirmButtonText: 'OK',
+        confirmButtonText: t('swal.ok'),
       });
     } catch (caughtError: unknown) {
       const axiosError = getApiError(caughtError);
       const firstError =
         axiosError?.response?.data?.errors?.email?.[0] ??
         axiosError?.response?.data?.message ??
-        'Could not send another verification email.';
+        t('alerts.couldNotResend');
 
       actions.setError(firstError);
       setNotice({ tone: 'danger', text: firstError });
     } finally {
       actions.setLoading(false);
+    }
+  }
+
+  async function loadProducts() {
+    if (!state.token) return;
+    setIsProductsLoading(true);
+    try {
+      const response = await axios.get<{ data: { products: Product[] }; message: string }>(`${apiBase}/api/products`, {
+        headers: { Authorization: `Bearer ${state.token}` },
+      });
+      setProducts(response.data.data.products);
+    } catch {
+      setProducts([]);
+    } finally {
+      setIsProductsLoading(false);
+    }
+  }
+
+  async function submitProduct(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setProductFormError(null);
+    setIsProductSubmitting(true);
+    try {
+      const response = await axios.post<{ data: { product: Product }; message: string }>(
+        `${apiBase}/api/products`,
+        {
+          name: productName,
+          price: productPrice !== '' ? productPrice : null,
+          quantity: productQuantity !== '' ? Number(productQuantity) : 0,
+          category: productCategory || null,
+          manufacturer: productManufacturer || null,
+          barcode: productBarcode || null,
+          weight: productWeight || null,
+          in_stock: productInStock,
+          availability: productAvailability || null,
+        },
+        { headers: { Authorization: `Bearer ${state.token}` } }
+      );
+      setProducts((prev: Product[]) => [response.data.data.product, ...prev]);
+      setProductName('');
+      setProductPrice('');
+      setProductQuantity('');
+      setProductCategory('');
+      setProductManufacturer('');
+      setProductBarcode('');
+      setProductWeight('');
+      setProductInStock(true);
+      setProductAvailability('');
+      await Swal.fire({ title: t('swal.productAdded'), text: response.data.message, icon: 'success', confirmButtonText: t('swal.ok') });
+    } catch (caughtError: unknown) {
+      const axiosError = getApiError(caughtError);
+      const firstError =
+        axiosError?.response?.data?.errors?.name?.[0] ??
+        axiosError?.response?.data?.message ??
+        t('alerts.failedToAddProduct');
+      setProductFormError(firstError);
+    } finally {
+      setIsProductSubmitting(false);
     }
   }
 
@@ -342,298 +381,426 @@ export default function App() {
     }
 
     actions.clearSession();
-    setDashboard(null);
-    navigateTo('/login');
-    setNotice({ tone: 'info', text: 'You are logged out.' });
+    navigateTo('/register');
+    setNotice({ tone: 'info', key: 'alerts.loggedOut' });
 
     await Swal.fire({
-      title: 'Logged out',
-      text: 'Your Passport session was cleared.',
+      title: t('swal.loggedOut'),
+      text: t('swal.sessionCleared'),
       icon: 'info',
-      confirmButtonText: 'OK',
+      confirmButtonText: t('swal.ok'),
     });
   }
 
-  const accountName = dashboard?.user.name ?? state.user?.name ?? 'Guest';
+  const accountName = state.user?.name ?? 'Guest';
 
-  const routeTabs: Array<{ path: AppRoute; label: string }> = [
-    { path: '/register', label: 'Register' },
-    { path: '/login', label: 'Login' },
-    { path: '/dashboard', label: 'Dashboard' },
-  ];
+  const routeTabs: Array<{ path: AppRoute; label: string }> = getters.isAuthenticated
+    ? [{ path: '/products', label: t('tabs.products') }]
+    : [
+        { path: '/register', label: t('tabs.register') },
+        { path: '/login', label: t('tabs.login') },
+      ];
 
   return (
-    <main className="page-shell py-5">
-      <div className="container">
-        <nav className="route-nav mb-4">
-          {routeTabs.map((tab) => {
-            const isActive = route === tab.path;
-
-            return (
-              <button
-                key={tab.path}
-                type="button"
-                className={`route-nav-link ${isActive ? 'active' : ''}`}
-                onClick={() => navigateTo(tab.path)}
-              >
-                {tab.label}
-              </button>
-            );
-          })}
-        </nav>
-
-        <div className="row g-4 align-items-stretch">
-          <div className="col-12 col-xl-5">
-            <section className="card hero-card shadow-lg border-0 h-100 overflow-hidden">
-              <div className="card-body p-4 p-lg-5 d-flex flex-column">
-                <span className="eyebrow mb-3">Laravel Passport + React</span>
-                <h1 className="display-6 fw-bold mb-3">Register, verify, sign in, and land on a protected dashboard.</h1>
-                <p className="lead-copy mb-4">
-                  This flow creates the user in Laravel, sends an email verification link, blocks login until
-                  verification, and then uses Passport bearer tokens to load the dashboard.
-                </p>
-
-                <div className="stack-grid mt-auto">
-                  <div className="mini-panel">
-                    <span className="step-pill">1</span>
-                    <div>
-                      <p className="mini-title mb-1">Create account</p>
-                      <p className="mini-copy mb-0">Submit the register form to create the user and dispatch a verification email.</p>
-                    </div>
-                  </div>
-                  <div className="mini-panel">
-                    <span className="step-pill">2</span>
-                    <div>
-                      <p className="mini-title mb-1">Verify email</p>
-                      <p className="mini-copy mb-0">Use the signed link from the email. The backend redirects back here when verification succeeds.</p>
-                    </div>
-                  </div>
-                  <div className="mini-panel">
-                    <span className="step-pill">3</span>
-                    <div>
-                      <p className="mini-title mb-1">Open dashboard</p>
-                      <p className="mini-copy mb-0">Login returns a Passport access token which unlocks the protected dashboard endpoint.</p>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </section>
+    <div className="app-bg">
+      {/* ── Navbar ── */}
+      <header className="app-navbar">
+        <span className="app-brand">
+          <span className="app-brand-dot" />
+          Laravel + React
+        </span>
+        <div className="app-nav-actions">
+          <div className="lang-toggle">
+            <button
+              type="button"
+              className={`lang-btn${localeState.locale === 'en' ? ' active' : ''}`}
+              onClick={() => localeActions.setLocale('en')}
+            >
+              EN
+            </button>
+            <button
+              type="button"
+              className={`lang-btn${localeState.locale === 'el' ? ' active' : ''}`}
+              onClick={() => localeActions.setLocale('el')}
+            >
+              ΕΛ
+            </button>
           </div>
+          {getters.isAuthenticated ? (
+            <>
+              <span className="auth-badge authed">{t('nav.signedInAs', { name: accountName })}</span>
+              <button type="button" className="btn-logout" onClick={handleLogout}>
+                {t('nav.logout')}
+              </button>
+            </>
+          ) : (
+            <span className="auth-badge guest">{t('nav.notSignedIn')}</span>
+          )}
+        </div>
+      </header>
 
-          <div className="col-12 col-xl-7">
-            <section className="card auth-card shadow-lg border-0 mb-4">
-              <div className="card-body p-4 p-lg-5">
-                <div className="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4">
-                  <div>
-                    <p className="eyebrow mb-2">Auth center</p>
-                    <h2 className="h3 mb-1">{getters.isAuthenticated ? `Welcome, ${accountName}` : 'Authentication'}</h2>
-                    <p className="subtitle mb-0">API base: {apiBase}</p>
-                  </div>
+      {/* ── Tab navigation ── */}
+      <div className="d-flex justify-content-center">
+        <nav className="page-tabs">
+          {routeTabs.map((tab) => (
+            <button
+              key={tab.path}
+              type="button"
+              className={`page-tab-btn ${route === tab.path ? 'active' : ''}`}
+              onClick={() => navigateTo(tab.path)}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </nav>
+      </div>
 
-                  <div className="d-flex align-items-center gap-2">
-                    <span className={`badge rounded-pill ${getters.isAuthenticated ? 'text-bg-success' : 'text-bg-warning'}`}>
-                      {getters.isAuthenticated ? 'Authenticated' : 'Verification required'}
-                    </span>
-                    {getters.isAuthenticated ? (
-                      <button type="button" className="btn btn-outline-dark btn-sm" onClick={handleLogout}>
-                        Logout
-                      </button>
-                    ) : null}
-                  </div>
-                </div>
-
-                {!getters.isAuthenticated && route === '/register' ? (
-                  <form onSubmit={submitRegister} className="row g-3">
-                    <div className="col-12">
-                      <label htmlFor="registerName" className="form-label">Full name</label>
-                      <input
-                        id="registerName"
-                        type="text"
-                        className="form-control"
-                        value={registerName}
-                        onChange={(event) => setRegisterName(event.target.value)}
-                        required
-                      />
-                    </div>
-                    <div className="col-12 col-md-6">
-                      <label htmlFor="registerEmail" className="form-label">Email</label>
-                      <input
-                        id="registerEmail"
-                        type="email"
-                        className="form-control"
-                        value={registerEmail}
-                        onChange={(event) => {
-                          setRegisterEmail(event.target.value);
-                          setResendEmail(event.target.value);
-                        }}
-                        required
-                      />
-                    </div>
-                    <div className="col-12 col-md-6">
-                      <label htmlFor="resendEmail" className="form-label">Verification email target</label>
-                      <input
-                        id="resendEmail"
-                        type="email"
-                        className="form-control"
-                        value={resendEmail}
-                        onChange={(event) => setResendEmail(event.target.value)}
-                      />
-                    </div>
-                    <div className="col-12 col-md-6">
-                      <label htmlFor="registerPassword" className="form-label">Password</label>
-                      <input
-                        id="registerPassword"
-                        type="password"
-                        className="form-control"
-                        value={registerPassword}
-                        onChange={(event) => setRegisterPassword(event.target.value)}
-                        minLength={8}
-                        required
-                      />
-                    </div>
-                    <div className="col-12 col-md-6">
-                      <label htmlFor="registerPasswordConfirmation" className="form-label">Confirm password</label>
-                      <input
-                        id="registerPasswordConfirmation"
-                        type="password"
-                        className="form-control"
-                        value={registerPasswordConfirmation}
-                        onChange={(event) => setRegisterPasswordConfirmation(event.target.value)}
-                        minLength={8}
-                        required
-                      />
-                    </div>
-                    <div className="col-12 d-flex flex-wrap gap-2">
-                      <button type="submit" className="btn btn-dark px-4" disabled={state.isLoading}>
-                        {state.isLoading ? 'Creating account...' : 'Register'}
-                      </button>
-                      <button type="button" className="btn btn-outline-secondary" onClick={resendVerificationEmail} disabled={state.isLoading}>
-                        Resend verification email
-                      </button>
-                    </div>
-                  </form>
-                ) : null}
-
-                {!getters.isAuthenticated && route === '/login' ? (
-                  <form onSubmit={submitLogin} className="row g-3">
-                    <div className="col-12">
-                      <label htmlFor="email" className="form-label">Email</label>
-                      <input
-                        id="email"
-                        type="email"
-                        className="form-control"
-                        value={loginEmail}
-                        onChange={onEmailChange}
-                        required
-                      />
-                    </div>
-                    <div className="col-12">
-                      <label htmlFor="password" className="form-label">Password</label>
-                      <input
-                        id="password"
-                        type="password"
-                        className="form-control"
-                        value={loginPassword}
-                        onChange={onPasswordChange}
-                        required
-                      />
-                    </div>
-                    <div className="col-12 d-flex flex-wrap gap-2">
-                      <button type="submit" className="btn btn-dark px-4" disabled={state.isLoading}>
-                        {state.isLoading ? 'Signing in...' : 'Login with Passport'}
-                      </button>
-                      <button type="button" className="btn btn-outline-secondary" onClick={resendVerificationEmail} disabled={state.isLoading}>
-                        Resend verification email
-                      </button>
-                    </div>
-                  </form>
-                ) : null}
-
-                {!getters.isAuthenticated && route === '/dashboard' ? (
-                  <>
-                    <div className="empty-state">
-                      <p className="empty-title">Login required</p>
-                      <p className="empty-copy mb-3">
-                        The dashboard page is protected. Sign in first to load your Passport-protected account data.
-                      </p>
-                      <button type="button" className="btn btn-dark" onClick={() => navigateTo('/login')}>
-                        Go to Login
-                      </button>
-                    </div>
-                  </>
-                ) : null}
-
-                {notice ? <div className={`alert alert-${notice.tone} mt-4 mb-0`}>{notice.text}</div> : null}
-                {state.error && !notice ? <div className="alert alert-danger mt-4 mb-0">{state.error}</div> : null}
-              </div>
-            </section>
-
-            <section className="card dashboard-card shadow-lg border-0">
-              <div className="card-body p-4 p-lg-5">
-                <div className="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4">
-                  <div>
-                    <p className="eyebrow mb-2">Protected area</p>
-                    <h2 className="h3 mb-1">User dashboard</h2>
-                    <p className="subtitle mb-0">GET {apiBase}/api/dashboard</p>
-                  </div>
-                  {state.token ? <span className="token-chip">Token ready</span> : <span className="token-chip muted">Locked</span>}
-                </div>
-
-                {route === '/dashboard' ? (
-                  <>
-                    {getters.isAuthenticated ? (
-                      <>
-                        {isDashboardLoading ? <div className="alert alert-info">Loading dashboard...</div> : null}
-
-                        <div className="row g-3 mb-3">
-                          <div className="col-12 col-md-6">
-                            <div className="metric-card h-100">
-                              <p className="metric-label">Account name</p>
-                              <p className="metric-value">{dashboard?.user.name ?? state.user?.name}</p>
-                              <p className="metric-copy mb-0">Email: {dashboard?.user.email ?? state.user?.email}</p>
-                            </div>
-                          </div>
-                          <div className="col-12 col-md-6">
-                            <div className="metric-card warm h-100">
-                              <p className="metric-label">Verification status</p>
-                              <p className="metric-value">{dashboard?.stats.status ?? 'Verified'}</p>
-                              <p className="metric-copy mb-0">
-                                Verified at: {dashboard?.user.email_verified_at ?? state.user?.email_verified_at ?? 'Pending'}
-                              </p>
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="token-box">
-                          <p className="mb-1 fw-semibold">Passport session snapshot</p>
-                          {dashboard?.message ? <p className="mb-2 small">{dashboard.message}</p> : null}
-                          {state.token ? <p className="mb-1 small">Bearer token: {state.token.slice(0, 32)}...</p> : null}
-                          <p className="mb-0 small">Verified email: {dashboard?.user.email ?? state.user?.email}</p>
-                        </div>
-                      </>
-                    ) : (
-                      <div className="empty-state">
-                        <p className="empty-title">Dashboard is locked.</p>
-                        <p className="empty-copy mb-0">
-                          Register first, click the verification link from your inbox, then log in to load this card with
-                          your Passport-protected user data.
-                        </p>
-                      </div>
-                    )}
-                  </>
-                ) : (
-                  <div className="empty-state">
-                    <p className="empty-title">Select a page</p>
-                    <p className="empty-copy mb-0">
-                      Use the route tabs above to open Register, Login, or Dashboard.
-                    </p>
-                  </div>
-                )}
-              </div>
-            </section>
+      {/* ── Global alerts ── */}
+      {notice || state.error ? (
+        <div className="d-flex justify-content-center px-3 mb-3">
+          <div style={{ width: '100%', maxWidth: 440 }}>
+            {notice ? <div className={`alert alert-${notice.tone}`}>{'key' in notice ? t(notice.key, notice.params) : notice.text}</div> : null}
+            {state.error && !notice ? <div className="alert alert-danger">{state.error}</div> : null}
           </div>
         </div>
-      </div>
-    </main>
+      ) : null}
+
+      {/* ── Register ── */}
+      {route === '/register' ? (
+        <div className="auth-card-wrap">
+          <div className="auth-card">
+            <div className="auth-card-header">
+              <div className="auth-card-icon">👤</div>
+              <h2 className="auth-card-title">{t('register.title')}</h2>
+              <p className="auth-card-subtitle">{t('register.subtitle')}</p>
+            </div>
+            <div className="auth-card-body">
+              <form onSubmit={submitRegister}>
+                <div className="mb-3">
+                  <label htmlFor="registerName" className="form-label">{t('register.fullName')}</label>
+                  <input
+                    id="registerName"
+                    type="text"
+                    className="form-control"
+                    placeholder={t('register.fullNamePlaceholder')}
+                    value={registerName}
+                    onChange={(e) => setRegisterName(e.target.value)}
+                    required
+                  />
+                </div>
+                <div className="mb-3">
+                  <label htmlFor="registerEmail" className="form-label">{t('register.email')}</label>
+                  <input
+                    id="registerEmail"
+                    type="email"
+                    className="form-control"
+                    placeholder={t('register.emailPlaceholder')}
+                    value={registerEmail}
+                    onChange={(e) => { setRegisterEmail(e.target.value); setResendEmail(e.target.value); }}
+                    required
+                  />
+                </div>
+                <div className="mb-3">
+                  <label htmlFor="registerPassword" className="form-label">{t('register.password')}</label>
+                  <input
+                    id="registerPassword"
+                    type="password"
+                    className="form-control"
+                    placeholder={t('register.passwordPlaceholder')}
+                    value={registerPassword}
+                    onChange={(e) => setRegisterPassword(e.target.value)}
+                    minLength={8}
+                    required
+                  />
+                </div>
+                <div className="mb-4">
+                  <label htmlFor="registerPasswordConfirmation" className="form-label">{t('register.confirmPassword')}</label>
+                  <input
+                    id="registerPasswordConfirmation"
+                    type="password"
+                    className="form-control"
+                    placeholder={t('register.confirmPasswordPlaceholder')}
+                    value={registerPasswordConfirmation}
+                    onChange={(e) => setRegisterPasswordConfirmation(e.target.value)}
+                    minLength={8}
+                    required
+                  />
+                </div>
+                <button type="submit" className="btn btn-primary w-100 mb-2" disabled={state.isLoading}>
+                  {state.isLoading ? t('register.submitting') : t('register.submit')}
+                </button>
+                <div className="form-divider">{t('register.or')}</div>
+                <button type="button" className="btn btn-outline-secondary w-100" onClick={resendVerificationEmail} disabled={state.isLoading}>
+                  {t('register.resendVerification')}
+                </button>
+              </form>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* ── Login ── */}
+      {route === '/login' ? (
+        <div className="auth-card-wrap">
+          <div className="auth-card">
+            <div className="auth-card-header">
+              <div className="auth-card-icon">🔑</div>
+              <h2 className="auth-card-title">{t('login.title')}</h2>
+              <p className="auth-card-subtitle">{t('login.subtitle')}</p>
+            </div>
+            <div className="auth-card-body">
+              <form onSubmit={submitLogin}>
+                <div className="mb-3">
+                  <label htmlFor="email" className="form-label">{t('login.email')}</label>
+                  <input
+                    id="email"
+                    type="email"
+                    className="form-control"
+                    placeholder={t('register.emailPlaceholder')}
+                    value={loginEmail}
+                    onChange={onEmailChange}
+                    required
+                  />
+                </div>
+                <div className="mb-4">
+                  <label htmlFor="password" className="form-label">{t('login.password')}</label>
+                  <input
+                    id="password"
+                    type="password"
+                    className="form-control"
+                    placeholder={t('login.passwordPlaceholder')}
+                    value={loginPassword}
+                    onChange={onPasswordChange}
+                    required
+                  />
+                </div>
+                <button type="submit" className="btn btn-primary w-100 mb-2" disabled={state.isLoading}>
+                  {state.isLoading ? t('login.submitting') : t('login.submit')}
+                </button>
+                <div className="form-divider">{t('register.or')}</div>
+                <button type="button" className="btn btn-outline-secondary w-100" onClick={resendVerificationEmail} disabled={state.isLoading}>
+                  {t('login.resendVerification')}
+                </button>
+              </form>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* ── Products ── */}
+      {route === '/products' ? (
+        <div className="products-page container-xl">
+          {getters.isAuthenticated ? (
+            <>
+              {/* Page header */}
+              <div className="products-header">
+                <div>
+                  <h1 className="products-header-title">{t('products.title')}</h1>
+                  <p className="products-header-sub">{t('products.subtitle')}</p>
+                </div>
+                <span className="auth-badge authed">
+                  {t(products.length === 1 ? 'products.itemCount' : 'products.itemCountPlural', { count: products.length })}
+                </span>
+              </div>
+
+              <div className="products-grid">
+                {/* Add product form */}
+                <div className="form-card">
+                  <div className="form-card-header">
+                    <h2 className="form-card-title">{t('products.form.title')}</h2>
+                  </div>
+                  <div className="form-card-body">
+                    <form onSubmit={submitProduct}>
+                      <div className="mb-3">
+                        <label htmlFor="productName" className="form-label">
+                          {t('products.form.name')} <span style={{ color: '#ef4444' }}>*</span>
+                        </label>
+                        <input
+                          id="productName"
+                          type="text"
+                          className="form-control"
+                          placeholder={t('products.form.namePlaceholder')}
+                          value={productName}
+                          onChange={(e) => setProductName(e.target.value)}
+                          required
+                        />
+                      </div>
+                      <div className="row g-2 mb-3">
+                        <div className="col-6">
+                          <label htmlFor="productPrice" className="form-label">{t('products.form.price')}</label>
+                          <input
+                            id="productPrice"
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            className="form-control"
+                            placeholder="0.00"
+                            value={productPrice}
+                            onChange={(e) => setProductPrice(e.target.value)}
+                          />
+                        </div>
+                        <div className="col-6">
+                          <label htmlFor="productQuantity" className="form-label">{t('products.form.quantity')}</label>
+                          <input
+                            id="productQuantity"
+                            type="number"
+                            min="0"
+                            className="form-control"
+                            placeholder="0"
+                            value={productQuantity}
+                            onChange={(e) => setProductQuantity(e.target.value)}
+                          />
+                        </div>
+                      </div>
+                      <div className="mb-3">
+                        <label htmlFor="productCategory" className="form-label">{t('products.form.category')}</label>
+                        <input
+                          id="productCategory"
+                          type="text"
+                          className="form-control"
+                          placeholder={t('products.form.categoryPlaceholder')}
+                          value={productCategory}
+                          onChange={(e) => setProductCategory(e.target.value)}
+                        />
+                      </div>
+                      <div className="mb-3">
+                        <label htmlFor="productManufacturer" className="form-label">{t('products.form.manufacturer')}</label>
+                        <input
+                          id="productManufacturer"
+                          type="text"
+                          className="form-control"
+                          placeholder={t('products.form.manufacturerPlaceholder')}
+                          value={productManufacturer}
+                          onChange={(e) => setProductManufacturer(e.target.value)}
+                        />
+                      </div>
+                      <div className="row g-2 mb-3">
+                        <div className="col-6">
+                          <label htmlFor="productBarcode" className="form-label">{t('products.form.barcode')}</label>
+                          <input
+                            id="productBarcode"
+                            type="text"
+                            className="form-control"
+                            placeholder={t('products.form.barcodePlaceholder')}
+                            value={productBarcode}
+                            onChange={(e) => setProductBarcode(e.target.value)}
+                          />
+                        </div>
+                        <div className="col-6">
+                          <label htmlFor="productWeight" className="form-label">{t('products.form.weight')}</label>
+                          <input
+                            id="productWeight"
+                            type="text"
+                            className="form-control"
+                            placeholder={t('products.form.weightPlaceholder')}
+                            value={productWeight}
+                            onChange={(e) => setProductWeight(e.target.value)}
+                          />
+                        </div>
+                      </div>
+                      <div className="mb-3">
+                        <label htmlFor="productAvailability" className="form-label">{t('products.form.availability')}</label>
+                        <input
+                          id="productAvailability"
+                          type="text"
+                          className="form-control"
+                          placeholder={t('products.form.availabilityPlaceholder')}
+                          value={productAvailability}
+                          onChange={(e) => setProductAvailability(e.target.value)}
+                        />
+                      </div>
+                      <div className="mb-4">
+                        <div className="form-check">
+                          <input
+                            id="productInStock"
+                            type="checkbox"
+                            className="form-check-input"
+                            checked={productInStock}
+                            onChange={(e) => setProductInStock(e.target.checked)}
+                          />
+                          <label htmlFor="productInStock" className="form-check-label" style={{ fontSize: '0.9rem', fontWeight: 600 }}>
+                            {t('products.form.inStock')}
+                          </label>
+                        </div>
+                      </div>
+                      {productFormError ? (
+                        <div className="alert alert-danger mb-3">{productFormError}</div>
+                      ) : null}
+                      <button type="submit" className="btn btn-primary w-100" disabled={isProductSubmitting}>
+                        {isProductSubmitting ? t('products.form.submitting') : t('products.form.submit')}
+                      </button>
+                    </form>
+                  </div>
+                </div>
+
+                {/* Products table */}
+                <div className="table-card">
+                  <div className="table-card-header">
+                    <h2 className="table-card-title">{t('products.table.title')}</h2>
+                    <button
+                      type="button"
+                      className="btn btn-outline-secondary btn-sm"
+                      onClick={loadProducts}
+                      disabled={isProductsLoading}
+                    >
+                      {isProductsLoading ? t('products.table.loading') : t('products.table.refresh')}
+                    </button>
+                  </div>
+                  {isProductsLoading ? (
+                    <div className="alert alert-info m-3">{t('products.table.loadingProducts')}</div>
+                  ) : products.length === 0 ? (
+                    <div className="empty-state">
+                      <div className="empty-state-icon">🗂️</div>
+                      <p className="empty-title">{t('products.table.empty')}</p>
+                      <p>{t('products.table.emptyDesc')}</p>
+                    </div>
+                  ) : (
+                    <div className="table-responsive">
+                      <table className="table">
+                        <thead>
+                          <tr>
+                            <th>#</th>
+                            <th>{t('products.table.colName')}</th>
+                            <th>{t('products.table.colPrice')}</th>
+                            <th>{t('products.table.colQty')}</th>
+                            <th>{t('products.table.colCategory')}</th>
+                            <th>{t('products.table.colManufacturer')}</th>
+                            <th>{t('products.table.colBarcode')}</th>
+                            <th>{t('products.table.colWeight')}</th>
+                            <th>{t('products.table.colStock')}</th>
+                            <th>{t('products.table.colAvailability')}</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {products.map((p) => (
+                            <tr key={p.id}>
+                              <td style={{ color: 'var(--muted)', fontWeight: 600 }}>{p.id}</td>
+                              <td style={{ fontWeight: 600 }}>{p.name}</td>
+                              <td>{p.price !== null ? `€${p.price}` : '—'}</td>
+                              <td>{p.quantity}</td>
+                              <td>{p.category ?? '—'}</td>
+                              <td>{p.manufacturer ?? '—'}</td>
+                              <td style={{ fontFamily: 'monospace', fontSize: '0.8rem' }}>{p.barcode ?? '—'}</td>
+                              <td>{p.weight ?? '—'}</td>
+                              <td>
+                                <span className={p.in_stock ? 'badge-stock-yes' : 'badge-stock-no'}>
+                                  {p.in_stock ? t('products.table.stockYes') : t('products.table.stockNo')}
+                                </span>
+                              </td>
+                              <td>{p.availability ?? '—'}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
   );
 }
+
