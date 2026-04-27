@@ -55,6 +55,10 @@ RUN rm -rf /var/www/html/bootstrap/cache/* || true
 # Copy vendor from Composer stage
 COPY --from=composer_builder /app/vendor ./vendor
 
+# Copy Composer binary so the entrypoint can run `composer install`
+# when the vendor folder is wiped (e.g. bind-mount without vendor present)
+COPY --from=composer_builder /usr/local/bin/composer /usr/local/bin/composer
+
 RUN mkdir -p storage/framework/{views,cache,sessions} bootstrap/cache \
     && chown -R www-data:www-data storage bootstrap/cache \
     && chmod -R 775 storage bootstrap/cache \

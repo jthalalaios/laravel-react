@@ -9079,16 +9079,16 @@
         },
         {
             "name": "shipfastlabs/agent-detector",
-            "version": "v1.1.3",
+            "version": "v1.1.4",
             "source": {
                 "type": "git",
                 "url": "https://github.com/shipfastlabs/agent-detector.git",
-                "reference": "0faef92b88c6680b3fc53c8f349ea868181d2484"
+                "reference": "7719ba7ebbed18911494467139c389549ed53467"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/shipfastlabs/agent-detector/zipball/0faef92b88c6680b3fc53c8f349ea868181d2484",
-                "reference": "0faef92b88c6680b3fc53c8f349ea868181d2484",
+                "url": "https://api.github.com/repos/shipfastlabs/agent-detector/zipball/7719ba7ebbed18911494467139c389549ed53467",
+                "reference": "7719ba7ebbed18911494467139c389549ed53467",
                 "shasum": ""
             },
             "require": {
@@ -9134,7 +9134,7 @@
             ],
             "support": {
                 "issues": "https://github.com/shipfastlabs/agent-detector/issues",
-                "source": "https://github.com/shipfastlabs/agent-detector/tree/v1.1.3"
+                "source": "https://github.com/shipfastlabs/agent-detector/tree/v1.1.4"
             },
             "funding": [
                 {
@@ -9142,7 +9142,7 @@
                     "type": "github"
                 }
             ],
-            "time": "2026-04-14T03:10:46+00:00"
+            "time": "2026-04-26T17:43:21+00:00"
         },
         {
             "name": "staabm/side-effects-detector",

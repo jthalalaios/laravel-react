@@ -71,17 +71,6 @@ if [ -f "$APP_DIR/storage/oauth-public.key" ]; then
   fi
 fi
 
-# Ensure at least one personal access client exists for the users provider.
-if ! php -r "require '$APP_DIR/vendor/autoload.php'; \
-    \$app=require '$APP_DIR/bootstrap/app.php'; \
-    \$kernel=\$app->make(Illuminate\\Contracts\\Console\\Kernel::class); \
-    \$kernel->bootstrap(); \
-    try { app(Laravel\\Passport\\ClientRepository::class)->personalAccessClient('users'); echo '1'; } \
-    catch (Throwable \$e) { echo '0'; }" | grep -q 1; then
-  echo "Creating Passport personal access client..."
-  php artisan passport:client --personal --name="React Frontend Personal Access Client" --provider=users --no-interaction || true
-fi
-
 # now regenerate the caches we actually want for production
 echo "Caching config and routes..."
 php artisan config:cache || true
@@ -108,6 +97,18 @@ if ! php -r "require '$APP_DIR/vendor/autoload.php'; \
   fi
 else
   echo "Database already initialized; skipping migrate/seed."
+fi
+
+# Ensure at least one personal access client exists for the users provider.
+# Must run after migrations so the oauth_clients table exists.
+if ! php -r "require '$APP_DIR/vendor/autoload.php'; \
+    \$app=require '$APP_DIR/bootstrap/app.php'; \
+    \$kernel=\$app->make(Illuminate\\Contracts\\Console\\Kernel::class); \
+    \$kernel->bootstrap(); \
+    try { app(Laravel\\Passport\\ClientRepository::class)->personalAccessClient('users'); echo '1'; } \
+    catch (Throwable \$e) { echo '0'; }" | grep -q 1; then
+  echo "Creating Passport personal access client..."
+  php artisan passport:client --personal --name="React Frontend Personal Access Client" --provider=users --no-interaction || true
 fi
 
 echo "Ensuring storage symlink..."
